@@ -1,0 +1,29 @@
+{
+  "name": "local-eats-orders-backend",
+  "version": "1.0.0",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "start:worker": "node workers/orderWorker.js",
+    "loadtest:create-orders": "node scripts/loadTestCreateOrders.js",
+    "db:sync-indexes": "node scripts/syncIndexes.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "@socket.io/redis-adapter": "^8.3.0",
+    "bullmq": "^5.76.1",
+    "cookie-parser": "^1.4.7",
+    "cors": "^2.8.6",
+    "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "express-session": "^1.19.0",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.3.3",
+    "node-fetch": "^3.3.2",
+    "redis": "^5.11.0",
+    "socket.io": "^4.8.3"
+  }
+}
