@@ -29,10 +29,11 @@ async function sendPushNotifications(tokens, title, body, data = {}) {
 
       const result = await response.json();
 
-      console.log("Expo response:", result);
-
+      if (!response.ok) {
+        console.error('Expo push failed:', result);
+      }
     } catch (error) {
-      console.error("Push notification error:", error);
+      console.error('Push notification error:', error);
     }
   }
 }

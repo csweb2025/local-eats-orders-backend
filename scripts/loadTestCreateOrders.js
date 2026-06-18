@@ -5,13 +5,15 @@ const fetch = (...args) => import('node-fetch').then(({ default: nodeFetch }) =>
 
 const rawBaseUrl = process.env.LOAD_TEST_BASE_URL || 'http://localhost/api/orders/';
 const BASE_URL = rawBaseUrl.endsWith('/') ? rawBaseUrl : `${rawBaseUrl}/`;
-const TOTAL_REQUESTS = Number(process.env.LOAD_TEST_TOTAL || 1000);
-const CONCURRENCY = Number(process.env.LOAD_TEST_CONCURRENCY || 50);
+const TOTAL_REQUESTS = Number(process.env.LOAD_TEST_TOTAL || 10000);
+const CONCURRENCY = Number(process.env.LOAD_TEST_CONCURRENCY || 200);
 const DEFAULT_RESTAURANT_ID = '698e06e9dffc240d4b67fa22';
 const RESTAURANT_ID = process.env.LOAD_TEST_RESTAURANT_ID || DEFAULT_RESTAURANT_ID;
 const AUTH_TOKEN = process.env.LOAD_TEST_AUTH_TOKEN || '';
 const LOGIN_USERNAME = process.env.LOAD_TEST_USERNAME || '';
 const LOGIN_PASSWORD = process.env.LOAD_TEST_PASSWORD || '';
+const USER_LOGIN_PHONE = process.env.LOAD_TEST_USER_PHONE || '';
+const USER_LOGIN_PASSWORD = process.env.LOAD_TEST_USER_PASSWORD || '';
 const POLL_INTERVAL_MS = Number(process.env.LOAD_TEST_POLL_INTERVAL_MS || 2000);
 const POLL_TIMEOUT_MS = Number(process.env.LOAD_TEST_POLL_TIMEOUT_MS || 120000);
 
@@ -23,24 +25,46 @@ function deriveLoginUrl(ordersBaseUrl) {
   return process.env.LOAD_TEST_LOGIN_URL || 'http://localhost/api/login';
 }
 
+function deriveUserLoginUrl(ordersBaseUrl) {
+  const trimmed = ordersBaseUrl.replace(/\/+$/, '');
+  if (/\/api\/orders$/i.test(trimmed)) {
+    return trimmed.replace(/\/api\/orders$/i, '/api/users/login');
+  }
+  return process.env.LOAD_TEST_USER_LOGIN_URL || 'http://localhost/api/users/login';
+}
+
+const USER_LOGIN_URL = process.env.LOAD_TEST_USER_LOGIN_URL || deriveUserLoginUrl(BASE_URL);
 const LOGIN_URL = process.env.LOAD_TEST_LOGIN_URL || deriveLoginUrl(BASE_URL);
+const USER_AUTH_TOKEN = process.env.LOAD_TEST_USER_AUTH_TOKEN || '';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function buildOrderPayload(index) {
+  const productsCount = Math.floor(Math.random() * 8) + 1;
+
+  const items = Array.from({ length: productsCount }, (_, i) => {
+    const quantity = Math.floor(Math.random() * 3) + 1;
+    const price = Math.floor(Math.random() * 40) + 15;
+
+    return {
+      productName: `Product ${i + 1}`,
+      quantity,
+      price,
+    };
+  });
+
+  const totalPrice = items.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0
+  ) + items.reduce((sum, item) => sum + item.quantity, 0);
+
   return {
     restaurantId: RESTAURANT_ID,
     restaurantName: 'Load Test Restaurant',
-    items: [
-      {
-        productName: 'Pizza Margherita',
-        quantity: 1,
-        price: 32,
-      },
-    ],
-    totalPrice: 32,
+    items,
+    totalPrice,
     clientName: `Load Tester ${index}`,
     clientPhone: `0700${String(index).padStart(6, '0')}`,
     clientAddress: `Load test address ${index}`,
@@ -90,8 +114,42 @@ async function resolveAuthToken() {
   return payload.token;
 }
 
+async function resolveUserAuthToken() {
+  if (USER_AUTH_TOKEN) {
+    return USER_AUTH_TOKEN;
+  }
+
+  if (!USER_LOGIN_PHONE || !USER_LOGIN_PASSWORD) {
+    return null;
+  }
+
+  const response = await fetch(USER_LOGIN_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      phone: USER_LOGIN_PHONE,
+      password: USER_LOGIN_PASSWORD,
+    }),
+  });
+
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok || !payload?.token) {
+    throw new Error(
+      `User login failed (${response.status}): ${payload?.message || 'no token in response'}`
+    );
+  }
+
+  return payload.token;
+}
+
 async function getOrdersCount(authToken) {
-  const url = `${BASE_URL}?restaurantId=${encodeURIComponent(RESTAURANT_ID)}`;
+  const url = `${BASE_URL}?restaurantId=${encodeURIComponent(RESTAURANT_ID)}&page=1&limit=1`;
   const response = await fetch(url, {
     headers: {
       Authorization: `Bearer ${authToken}`,
@@ -101,25 +159,40 @@ async function getOrdersCount(authToken) {
     throw new Error(`Failed to read orders count: HTTP ${response.status}`);
   }
   const payload = await response.json();
+  if (typeof payload?.pagination?.total === 'number') {
+    return payload.pagination.total;
+  }
   const list = Array.isArray(payload?.data) ? payload.data : [];
   return list.length;
 }
 
-async function sendCreateOrder(index) {
+async function sendCreateOrder(index, userAuthToken) {
   const idempotencyKey = `load-test-${index}-${randomUUID()}`;
+
+  const startedAt = performance.now();
+
+  const headers = {
+    'Content-Type': 'application/json',
+    'Idempotency-Key': idempotencyKey,
+  };
+
+  if (userAuthToken) {
+    headers.Authorization = `Bearer ${userAuthToken}`;
+  }
+
   const response = await fetch(BASE_URL, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Idempotency-Key': idempotencyKey,
-    },
+    headers,
     body: JSON.stringify(buildOrderPayload(index)),
   });
 
+  const durationMs = performance.now() - startedAt;
+
   let json = null;
+
   try {
     json = await response.json();
-  } catch (error) {
+  } catch {
     json = null;
   }
 
@@ -127,10 +200,11 @@ async function sendCreateOrder(index) {
     status: response.status,
     ok: response.ok,
     body: json,
+    durationMs,
   };
 }
 
-async function runBatches() {
+async function runBatches(userAuthToken) {
   const results = [];
 
   for (let i = 0; i < TOTAL_REQUESTS; i += CONCURRENCY) {
@@ -139,7 +213,7 @@ async function runBatches() {
 
     for (let j = 0; j < currentBatchSize; j += 1) {
       const requestIndex = i + j + 1;
-      promises.push(sendCreateOrder(requestIndex));
+      promises.push(sendCreateOrder(requestIndex, userAuthToken));
     }
 
     const batchResults = await Promise.allSettled(promises);
@@ -158,6 +232,7 @@ function summarizeResponses(results) {
     fulfilled: 0,
     rejected: 0,
     accepted202: 0,
+    created201: 0,
     duplicateAccepted: 0,
     badRequest400: 0,
     tooMany429: 0,
@@ -188,6 +263,8 @@ function summarizeResponses(results) {
       if (value.body?.message === 'Order request already accepted') {
         summary.duplicateAccepted += 1;
       }
+    } else if (value.status === 201) {
+      summary.created201 += 1;
     } else if (value.status === 400) {
       summary.badRequest400 += 1;
     } else if (value.status === 429) {
@@ -200,6 +277,34 @@ function summarizeResponses(results) {
   }
 
   return summary;
+}
+
+function calculateLatencyStats(results) {
+  const durations = results
+    .filter((r) => r.status === 'fulfilled')
+    .map((r) => r.value.durationMs)
+    .sort((a, b) => a - b);
+
+  if (!durations.length) {
+    return null;
+  }
+
+  const avg =
+    durations.reduce((a, b) => a + b, 0) / durations.length;
+
+  const p95 =
+    durations[Math.floor(durations.length * 0.95)];
+
+  const p99 =
+    durations[Math.floor(durations.length * 0.99)];
+
+  return {
+    minMs: durations[0],
+    maxMs: durations[durations.length - 1],
+    avgMs: avg.toFixed(2),
+    p95Ms: p95.toFixed(2),
+    p99Ms: p99.toFixed(2),
+  };
 }
 
 async function waitForProcessing(authToken, baselineCount, expectedNewOrders) {
@@ -243,8 +348,11 @@ async function main() {
         CONCURRENCY,
         RESTAURANT_ID,
         LOGIN_URL,
+        USER_LOGIN_URL,
         hasAuthToken: Boolean(AUTH_TOKEN),
         hasLoginCredentials: Boolean(LOGIN_USERNAME && LOGIN_PASSWORD),
+        hasUserAuthToken: Boolean(USER_AUTH_TOKEN),
+        hasUserLoginCredentials: Boolean(USER_LOGIN_PHONE && USER_LOGIN_PASSWORD),
         POLL_INTERVAL_MS,
         POLL_TIMEOUT_MS,
       },
@@ -252,6 +360,13 @@ async function main() {
       2
     )
   );
+
+  const userAuthToken = await resolveUserAuthToken();
+  if (!userAuthToken) {
+    throw new Error(
+      'POST /orders requires user auth. Set LOAD_TEST_USER_AUTH_TOKEN or LOAD_TEST_USER_PHONE + LOAD_TEST_USER_PASSWORD.'
+    );
+  }
 
   const authToken = await resolveAuthToken();
   let baselineCount = null;
@@ -265,11 +380,15 @@ async function main() {
     );
   }
 
-  const results = await runBatches();
+  const results = await runBatches(userAuthToken);
   const responseSummary = summarizeResponses(results);
+  const latencyStats = calculateLatencyStats(results);
 
   console.log('[load-test] response summary:');
   console.log(JSON.stringify(responseSummary, null, 2));
+  
+  console.log('[load-test] latency statistics:');
+  console.log(JSON.stringify(latencyStats, null, 2));
 
   if (!authToken) {
     console.log('[load-test] done (create-only mode; no order-count verification)');
@@ -279,7 +398,7 @@ async function main() {
   const processingResult = await waitForProcessing(
     authToken,
     baselineCount,
-    responseSummary.accepted202
+    responseSummary.accepted202 + responseSummary.created201
   );
   const processedNewOrders = Math.max(0, processingResult.latestCount - baselineCount);
 
@@ -290,8 +409,8 @@ async function main() {
         baselineCount,
         latestCount: processingResult.latestCount,
         processedNewOrders,
-        expectedFromAccepted202: responseSummary.accepted202,
-        allAcceptedProcessed: processedNewOrders >= responseSummary.accepted202,
+        expectedFromAccepted202: responseSummary.accepted202 + responseSummary.created201,
+        allAcceptedProcessed: processedNewOrders >= responseSummary.accepted202 + responseSummary.created201,
         pollingCompletedBeforeTimeout: processingResult.done,
         waitedMs: processingResult.waitedMs,
       },

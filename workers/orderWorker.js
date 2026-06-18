@@ -5,26 +5,8 @@ const connectDB = require('../config/database');
 const { getBullMQConnection } = require('../config/redis');
 const { ORDERS_QUEUE_NAME, deadLetterQueue } = require('../queues/orderQueue');
 const Order = require('../models/Order');
-const User = require('../models/User');
-const { sendPushNotifications } = require('../services/pushNotifications');
 const { publishNewOrderEvent } = require('../services/socketEvents');
-
-async function sendOrderCreatedPushNotification(order) {
-  const user = await User.findOne({ phone: order.clientPhone });
-  if (!user || !Array.isArray(user.pushTokens) || user.pushTokens.length === 0) {
-    return;
-  }
-
-  await sendPushNotifications(
-    user.pushTokens,
-    'Comanda noua inregistrata',
-    'Comanda ta a fost primita si este in asteptare.',
-    {
-      orderId: order.orderId,
-      status: order.status,
-    }
-  );
-}
+const { notifyOrderCreated } = require('../services/orderNotifications');
 
 async function startWorker() {
   await connectDB();
@@ -61,7 +43,7 @@ async function startWorker() {
 
       const savedOrder = await order.save();
       await publishNewOrderEvent(savedOrder.toObject());
-      await sendOrderCreatedPushNotification(savedOrder);
+      await notifyOrderCreated(savedOrder);
 
       return {
         orderId,

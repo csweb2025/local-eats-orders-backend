@@ -31,7 +31,27 @@ function requireQueryRestaurantAccess(req, res, next) {
   return next();
 }
 
+function requireUserAuth(req, res, next) {
+  try {
+    const token = getBearerToken(req);
+    if (!token) {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    if (!decoded.userId) {
+      return res.status(403).json({ success: false, message: 'Forbidden' });
+    }
+
+    req.auth = decoded;
+    return next();
+  } catch {
+    return res.status(401).json({ success: false, message: 'Unauthorized' });
+  }
+}
+
 module.exports = {
   requireRestaurantAuth,
   requireQueryRestaurantAccess,
+  requireUserAuth,
 };
