@@ -24,9 +24,7 @@ const orderSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 });
 
-// Dashboard: active orders for a restaurant (status filter + sort)
 orderSchema.index({ restaurantId: 1, status: 1, createdAt: -1 });
-// Mobile: order history by phone, newest first
 orderSchema.index({ clientPhone: 1, createdAt: -1 });
 
 module.exports = mongoose.model('Order', orderSchema);

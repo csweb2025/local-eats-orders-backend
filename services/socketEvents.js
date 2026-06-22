@@ -1,20 +1,24 @@
-const { getRedisClient } = require('../config/redis');
+const { Emitter } = require('@socket.io/redis-emitter');
+const { createConnectedDuplicate } = require('../config/redis');
 
-const ORDER_EVENTS_CHANNEL = 'orders:events';
+let emitterPromise;
+
+async function getEmitter() {
+  if (!emitterPromise) {
+    emitterPromise = (async () => {
+      const client = await createConnectedDuplicate();
+      return new Emitter(client);
+    })();
+  }
+  return emitterPromise;
+}
 
 async function publishNewOrderEvent(order) {
-  const redisClient = await getRedisClient();
-  await redisClient.publish(
-    ORDER_EVENTS_CHANNEL,
-    JSON.stringify({
-      type: 'new-order',
-      restaurantId: String(order.restaurantId),
-      payload: order,
-    })
-  );
+  const emitter = await getEmitter();
+  const room = `restaurant_${order.restaurantId}`;
+  emitter.to(room).emit('newOrder', order);
 }
 
 module.exports = {
-  ORDER_EVENTS_CHANNEL,
   publishNewOrderEvent,
 };

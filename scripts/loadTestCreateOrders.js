@@ -1,12 +1,16 @@
 /* eslint-disable no-console */
+require('dotenv').config({ path: require('path').join(__dirname, '..', '.env') });
+
 const { randomUUID } = require('crypto');
+const jwt = require('jsonwebtoken');
+const { computeOrderTotal } = require('../utils/orderValidation');
 
 const fetch = (...args) => import('node-fetch').then(({ default: nodeFetch }) => nodeFetch(...args));
 
 const rawBaseUrl = process.env.LOAD_TEST_BASE_URL || 'http://localhost/api/orders/';
 const BASE_URL = rawBaseUrl.endsWith('/') ? rawBaseUrl : `${rawBaseUrl}/`;
-const TOTAL_REQUESTS = Number(process.env.LOAD_TEST_TOTAL || 10000);
-const CONCURRENCY = Number(process.env.LOAD_TEST_CONCURRENCY || 200);
+const TOTAL_REQUESTS = Number(process.env.LOAD_TEST_TOTAL || 2100);
+const CONCURRENCY = Number(process.env.LOAD_TEST_CONCURRENCY || 300);
 const DEFAULT_RESTAURANT_ID = '698e06e9dffc240d4b67fa22';
 const RESTAURANT_ID = process.env.LOAD_TEST_RESTAURANT_ID || DEFAULT_RESTAURANT_ID;
 const AUTH_TOKEN = process.env.LOAD_TEST_AUTH_TOKEN || '';
@@ -36,37 +40,64 @@ function deriveUserLoginUrl(ordersBaseUrl) {
 const USER_LOGIN_URL = process.env.LOAD_TEST_USER_LOGIN_URL || deriveUserLoginUrl(BASE_URL);
 const LOGIN_URL = process.env.LOAD_TEST_LOGIN_URL || deriveLoginUrl(BASE_URL);
 const USER_AUTH_TOKEN = process.env.LOAD_TEST_USER_AUTH_TOKEN || '';
+const JWT_SECRET = process.env.LOAD_TEST_JWT_SECRET || process.env.JWT_SECRET || '';
+const LOAD_TEST_USER_ID = process.env.LOAD_TEST_USER_ID || '';
+const FIXED_PRODUCT_COUNT = Number(process.env.LOAD_TEST_FIXED_PRODUCT_COUNT || 3);
+const FIXED_ITEM_QUANTITY = Math.max(1, Number(process.env.LOAD_TEST_ITEM_QUANTITY || 1));
+
+let fixedOrderItems = [];
+let fixedOrderTotal = 0;
+let restaurantName = 'Load Test Restaurant';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function buildOrderPayload(index) {
-  const productsCount = Math.floor(Math.random() * 8) + 1;
+async function loadRestaurantMenu() {
+  const mongoose = require('mongoose');
+  const Restaurant = require('../models/Restaurant');
 
-  const items = Array.from({ length: productsCount }, (_, i) => {
-    const quantity = Math.floor(Math.random() * 3) + 1;
-    const price = Math.floor(Math.random() * 40) + 15;
+  await mongoose.connect(process.env.MONGODB_URI);
+  const restaurant = await Restaurant.findById(RESTAURANT_ID).select('name menu');
+  await mongoose.disconnect();
 
-    return {
-      productName: `Product ${i + 1}`,
-      quantity,
-      price,
-    };
+  if (!restaurant) {
+    throw new Error(`Restaurant not found: ${RESTAURANT_ID}`);
+  }
+
+  restaurantName = restaurant.name || restaurantName;
+  const allProducts = (restaurant.menu || []).flatMap((category) => category.products || []);
+
+  if (allProducts.length === 0) {
+    throw new Error(`Restaurant ${RESTAURANT_ID} has no menu products for load test`);
+  }
+
+  const selectedProducts = allProducts.slice(
+    0,
+    Math.min(FIXED_PRODUCT_COUNT, allProducts.length)
+  );
+
+  fixedOrderItems = selectedProducts.map((product) => ({
+    productName: product.name,
+    quantity: FIXED_ITEM_QUANTITY,
+    price: product.price,
+  }));
+  fixedOrderTotal = computeOrderTotal(fixedOrderItems);
+
+  console.log(
+    `[load-test] using ${fixedOrderItems.length} fixed products from "${restaurantName}" (total ${fixedOrderTotal} lei per order)`
+  );
+  fixedOrderItems.forEach((item) => {
+    console.log(`[load-test]   - ${item.productName} x${item.quantity} @ ${item.price} lei`);
   });
+}
 
-  const totalPrice = items.reduce(
-    (sum, item) => sum + item.price * item.quantity,
-    0
-  ) + items.reduce((sum, item) => sum + item.quantity, 0);
-
+function buildOrderPayload(index) {
   return {
     restaurantId: RESTAURANT_ID,
-    restaurantName: 'Load Test Restaurant',
-    items,
-    totalPrice,
-    clientName: `Load Tester ${index}`,
-    clientPhone: `0700${String(index).padStart(6, '0')}`,
+    restaurantName,
+    items: fixedOrderItems,
+    totalPrice: fixedOrderTotal,
     clientAddress: `Load test address ${index}`,
   };
 }
@@ -114,9 +145,27 @@ async function resolveAuthToken() {
   return payload.token;
 }
 
+function signLoadTestUserToken() {
+  if (!JWT_SECRET || !LOAD_TEST_USER_ID) {
+    return null;
+  }
+
+  return jwt.sign(
+    { userId: LOAD_TEST_USER_ID },
+    JWT_SECRET,
+    { expiresIn: '24h' }
+  );
+}
+
 async function resolveUserAuthToken() {
   if (USER_AUTH_TOKEN) {
     return USER_AUTH_TOKEN;
+  }
+
+  const signedToken = signLoadTestUserToken();
+  if (signedToken) {
+    console.log('[load-test] using locally signed user JWT');
+    return signedToken;
   }
 
   if (!USER_LOGIN_PHONE || !USER_LOGIN_PASSWORD) {
@@ -347,11 +396,15 @@ async function main() {
         TOTAL_REQUESTS,
         CONCURRENCY,
         RESTAURANT_ID,
+        FIXED_PRODUCT_COUNT,
+        FIXED_ITEM_QUANTITY,
+        LOAD_TEST_USER_ID: LOAD_TEST_USER_ID || null,
         LOGIN_URL,
         USER_LOGIN_URL,
         hasAuthToken: Boolean(AUTH_TOKEN),
         hasLoginCredentials: Boolean(LOGIN_USERNAME && LOGIN_PASSWORD),
         hasUserAuthToken: Boolean(USER_AUTH_TOKEN),
+        hasSignedUserToken: Boolean(JWT_SECRET && LOAD_TEST_USER_ID),
         hasUserLoginCredentials: Boolean(USER_LOGIN_PHONE && USER_LOGIN_PASSWORD),
         POLL_INTERVAL_MS,
         POLL_TIMEOUT_MS,
@@ -361,10 +414,12 @@ async function main() {
     )
   );
 
+  await loadRestaurantMenu();
+
   const userAuthToken = await resolveUserAuthToken();
   if (!userAuthToken) {
     throw new Error(
-      'POST /orders requires user auth. Set LOAD_TEST_USER_AUTH_TOKEN or LOAD_TEST_USER_PHONE + LOAD_TEST_USER_PASSWORD.'
+      'POST /orders requires user auth. Set LOAD_TEST_USER_AUTH_TOKEN, LOAD_TEST_USER_ID + JWT_SECRET (or LOAD_TEST_JWT_SECRET), or LOAD_TEST_USER_PHONE + LOAD_TEST_USER_PASSWORD.'
     );
   }
 

@@ -1,7 +1,7 @@
 const Order = require('../models/Order');
 const { ordersQueue } = require('../queues/orderQueue');
 
-const ORDER_CREATE_WAIT_MS = Number(process.env.ORDER_CREATE_WAIT_MS || 5000);
+const ORDER_CREATE_WAIT_MS = Number(process.env.ORDER_CREATE_WAIT_MS || 2000);
 const ORDER_CREATE_POLL_MS = Number(process.env.ORDER_CREATE_POLL_MS || 200);
 
 function sleep(ms) {
