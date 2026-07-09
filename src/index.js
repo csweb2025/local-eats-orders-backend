@@ -3,6 +3,7 @@ const { Server } = require('socket.io');
 const { createAdapter } = require('@socket.io/redis-adapter');
 const jwt = require('jsonwebtoken');
 const { createConnectedDuplicate } = require('../config/redis');
+const { getCorsOrigins } = require('../config/cors');
 
 const app = require('./app');
 
@@ -10,7 +11,7 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: '*',
+    origin: getCorsOrigins(),
     methods: ['GET', 'POST'],
     credentials: true,
   },

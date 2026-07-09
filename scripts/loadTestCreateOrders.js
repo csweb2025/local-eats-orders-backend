@@ -10,7 +10,7 @@ const fetch = (...args) => import('node-fetch').then(({ default: nodeFetch }) =>
 const rawBaseUrl = process.env.LOAD_TEST_BASE_URL || 'http://localhost/api/orders/';
 const BASE_URL = rawBaseUrl.endsWith('/') ? rawBaseUrl : `${rawBaseUrl}/`;
 const TOTAL_REQUESTS = Number(process.env.LOAD_TEST_TOTAL || 2100);
-const CONCURRENCY = Number(process.env.LOAD_TEST_CONCURRENCY || 300);
+const CONCURRENCY = Number(process.env.LOAD_TEST_CONCURRENCY || 200);
 const DEFAULT_RESTAURANT_ID = '698e06e9dffc240d4b67fa22';
 const RESTAURANT_ID = process.env.LOAD_TEST_RESTAURANT_ID || DEFAULT_RESTAURANT_ID;
 const AUTH_TOKEN = process.env.LOAD_TEST_AUTH_TOKEN || '';

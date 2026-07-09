@@ -6,19 +6,27 @@ requireEnv('JWT_SECRET');
 const express = require('express');
 const cors = require('cors');
 const connectDB = require('../config/database');
+const { getCorsOrigins } = require('../config/cors');
+const {
+  JSON_BODY_LIMIT,
+  helmetMiddleware,
+  apiLimiter,
+} = require('../middleware/security');
 const ordersRouter = require('../routes/orders');
 
 const app = express();
 
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
-
+app.set('trust proxy', 1);
+app.use(helmetMiddleware);
+app.use(express.json({ limit: JSON_BODY_LIMIT }));
+app.use(express.urlencoded({ extended: true, limit: JSON_BODY_LIMIT }));
 app.use(
   cors({
-    origin: process.env.CORS_ORIGIN?.split(',') || ['http://localhost:3000', 'http://localhost'],
+    origin: getCorsOrigins(),
     credentials: true,
   })
 );
+app.use(apiLimiter);
 
 connectDB();
 

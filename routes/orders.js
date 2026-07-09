@@ -12,6 +12,7 @@ const {
   requireQueryRestaurantAccess,
   requireUserAuth,
 } = require('../middleware/auth');
+const { ordersCreateLimiter } = require('../middleware/security');
 const { INACTIVE_ORDER_STATUSES } = require('../utils/orderConstants');
 
 const router = express.Router();
@@ -106,7 +107,7 @@ router.get('/history', requireRestaurantAuth, requireQueryRestaurantAccess, asyn
 
 router.get('/client', requireUserAuth, getClientOrders);
 router.get('/track/:orderId', requireUserAuth, trackOrder);
-router.post('/', requireUserAuth, createOrder);
+router.post('/', ordersCreateLimiter, requireUserAuth, createOrder);
 
 router.delete('/:orderId', requireRestaurantAuth, async (req, res) => {
   try {
