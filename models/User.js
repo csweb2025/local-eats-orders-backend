@@ -4,6 +4,8 @@ const userSchema = new mongoose.Schema({
   name: { type: String, trim: true },
   surname: { type: String, trim: true },
   phone: { type: String, trim: true, index: true },
+  email: { type: String, trim: true, lowercase: true },
+  emailVerified: { type: Boolean, default: false },
   pushTokens: { type: [String], default: [] },
 }, {
   timestamps: true,
@@ -15,7 +17,7 @@ userSchema.statics.findForPushByPhone = function findForPushByPhone(phone) {
 };
 
 userSchema.statics.findOrderClientById = function findOrderClientById(userId) {
-  return this.findById(userId).select('name surname phone');
+  return this.findById(userId).select('name surname phone email');
 };
 
 module.exports = mongoose.model('User', userSchema);
